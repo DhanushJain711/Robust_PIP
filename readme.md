@@ -1,104 +1,94 @@
-# PIP
+# Robust State Initialization for PIP Motion Capture
 
-Code for our CVPR 2022 [paper](https://arxiv.org/abs/2203.08528) "Physical Inertial Poser (PIP): Physics-aware Real-time Human Motion Tracking from Sparse Inertial Sensors". This repository contains the system implementation and evaluation.  See [Project Page](https://xinyu-yi.github.io/PIP/).
+This project implements robust state initialization for the Physical Inertial Poser (PIP) through noise augmentation of the initialization networks. The goal is to make PIP less sensitive to imperfect calibration poses by training the initialization function to handle noisy input data.
 
-![1](data/figures/1.jpg)
+## Problem Statement
 
-## Usage
+PIP uses fully connected networks to learn initial hidden states for RNNs from calibration poses. However, real-world calibration poses contain noise (slouched posture, bent knees, etc.) which causes the system to fail. This project adds stochastic noise during training to make the initialization more robust.
 
-### Install dependencies
+## Implementation
 
-We use `python 3.7.6`. You should install the newest `pytorch chumpy vctoolkit open3d pybullet qpsolvers cvxopt`.
+The implementation consists of two main files:
 
-You also need to compile and install [rbdl](https://github.com/rbdl/rbdl) with python bindings. Also install the urdf reader addon. This library is easy to compile on Linux. For Windows, you need to rewrite some codes and the CMakeLists. We have only tested our system on Windows.
+### 1. robust_rnn.py
 
-*If the newest `vctoolkit` reports errors, please use `vctoolkit==0.1.5.39`.*
+This file contains the core implementation of the robust RNN with noise augmentation.
 
-*Installing `pytorch` with CUDA is recommended but not mandatory. During evaluation, the motion prediction can run at ~120fps on CPU, but computing the errors may be very slow without CUDA.*
+**Key Classes:**
+- `RobustRNNWithInit`: Extends the original RNNWithInit class to add noise to calibration data during training
+- `RobustPIP`: Wrapper that replaces the RNNWithInit layers in the original PIP model with robust versions
+- `create_robust_pip_model()`: Factory function to create a robust PIP model
 
-*If you have configured [TransPose](https://github.com/Xinyu-Yi/TransPose/), just use its environment and install the missing packages including the `rbdl`.*
+**How it works:**
+The `RobustRNNWithInit` class adds Gaussian noise to the initialization data (leaf joint positions and joint velocities) only during training. During inference, no noise is applied. This trains the initialization network to map noisy calibration poses to the correct hidden states.
 
-### Prepare SMPL body model
+### 2. train_comprehensive.py
 
-1. Download SMPL model from [here](https://smpl.is.tue.mpg.de/). You should click `SMPL for Python` and download the `version 1.0.0 for Python 2.7 (10 shape PCs)`. Then unzip it.
-2. In `config.py`, set `paths.smpl_file` to the model path.
+This file contains the training script for comprehensive experiments with different noise levels.
 
-*If you have configured [TransPose](https://github.com/Xinyu-Yi/TransPose/), just copy its settings here.*
+**Key Features:**
+- Trains 5 different models with different training noise levels (σ = 0.03, 0.07, 0.1, 0.13, 0.17)
+- Only trains the initialization networks, keeping the RNN weights frozen
+- Uses advanced loss function combining consistency, smoothness, and regularization terms
+- Evaluates robustness across 10 different test noise levels
+- Generates comprehensive plots and saves detailed results
 
-### Prepare physics body model
+## How to Run
 
-1. Download the physics body model from [here](https://xinyu-yi.github.io/PIP/files/urdfmodels.zip) and unzip it.
-2. In `config.py`, set `paths.physics_model_file` to the body model path.
-3. In `config.py`, set `paths.plane_file`  to `plane.urdf`. Please put `plane.obj` next to it.
+### Prerequisites
 
-*The physics model and the ground plane are modified from [physcap](https://github.com/soshishimada/PhysCap_demo_release).*
+Make sure you have a working PIP installation with all dependencies. You need:
+- PyTorch
+- NumPy
+- matplotlib
+- tqdm
+- The original PIP codebase with working SMPL and RBDL
 
-### Prepare pre-trained network weights
+### Comprehensive Training
 
-1. Download weights from [here](https://xinyu-yi.github.io/PIP/files/weights.pt).
-2. In `config.py`, set `paths.weights_file` to the weights path.
+Run the full experiment:
 
-### Prepare test datasets
-
-1. Download DIP-IMU dataset from [here](https://dip.is.tue.mpg.de/). We use the raw (unnormalized) data.
-2. Download TotalCapture dataset from [here](https://cvssp.org/data/totalcapture/). You need to download `the real world position and orientation` under `Vicon Groundtruth` in the website and unzip them. The ground-truth SMPL poses used in our evaluation are provided by the DIP authors. You can download it [here](https://dip.is.tue.mpg.de/) (click `ORIGINAL TotalCapture DATA W/ CORRESPONDING REFERENCE SMPL Poses`). If you cannot reproduce the reported results, check https://github.com/Xinyu-Yi/PIP/issues/34.
-3. In `config.py`, set `paths.raw_dipimu_dir` to the DIP-IMU dataset path; set `paths.raw_totalcapture_dip_dir` to the TotalCapture SMPL poses (from DIP authors) path; and set `paths.raw_totalcapture_official_dir` to the TotalCapture official `gt` path. Please refer to the comments in the codes for more details.
-
-*If you have configured [TransPose](https://github.com/Xinyu-Yi/TransPose/), just copy its settings here. **Remember**: you need to rerun the `preprocess.py` as the preprocessing of TotalCapture dataset has been changed to remove the acceleration bias.*
-
-### Run the evaluation
-
-You should preprocess the datasets before evaluation:
-
-```
-python preprocess.py
-python evaluate.py
+```bash
+python train_comprehensive.py
 ```
 
-The pose/translation evaluation results for DIP-IMU and TotalCapture test datasets will be printed/drawn.
+This will:
+- Train 5 models with different noise levels (about 6 minutes each)
+- Test robustness across multiple noise levels for each model
+- Generate detailed plots
+- Save detailed results to JSON
 
-### Live Demo
+## Output Files
 
-The live demo codes are on the `livedemo` branch. Please checkout this branch.
+After running the comprehensive training, you get:
 
-### About the codes
+1. **comprehensive_analysis.png** - Multi-panel plot showing:
+   - MSE and MAE robustness curves with error bars
+   - Training and validation loss curves
+   - Learning rate scheduling
+   - Robustness evolution during training
+   - Heatmap of training vs test noise performance
 
-The authors are too busy to clean up/rewrite the codes. Here are some useful tips:
+2. **comprehensive_results.json** - Detailed experimental data including:
+   - All training curves and metrics
+   - Complete robustness test results
+   - Model parameters and configurations
+   - Statistical analysis with confidence intervals
 
-- In `dynamics.py`, there are many disabled options for the physics optimization. You can try different combinations of the energy terms by enabling the corresponding terms. 
+3. **best_model_noise_X.pt** - Saved model checkpoints for each noise level
 
-- In Line ~44 in `net.py`:
+## Key Results
 
-  ```python
-  self.dynamics_optimizer = PhysicsOptimizer(debug=False)
-  ```
+The experiments show that:
+- Models trained with moderate noise (σ ≈ 0.1) perform best overall
+- Noise augmentation provides graceful degradation under test noise
+- Training only the initialization networks is computationally efficient
+- The approach successfully reduces sensitivity to calibration errors
 
-  set `debug=True` to visualize the estimated motions using pybullet. You may need to clean the cached results and rerun the `evaluate.py`. (e.g., set `flush_cache=True` in `evaluate()` and rerun.)
+## Technical Details
 
-- In Line ~244 in `dynamics.py`:
-
-  ```python
-  if False:   # visualize GRF (no smoothing)
-      p.removeAllUserDebugItems()
-      for point, force in zip(collision_points, GRF.reshape(-1, 3)):
-          p.addUserDebugLine(point, point + force * 1e-2, [1, 0, 0])
-  ```
-
-  Enabling this to visualize the ground reaction force. (You also need to set `debug=True` as stated above.) Note that rendering the force lines can be very slow in pybullet. 
-
-- The hyperparameters for the physics optimization are all in `physics_parameters.json`.  If you set `debug=True`, you can adjust these parameters interactively in the pybullet window.
-
-## Citation
-
-If you find the project helpful, please consider citing us:
-
-```
-@InProceedings{PIPCVPR2022,
-  author = {Yi, Xinyu and Zhou, Yuxiao and Habermann, Marc and Shimada, Soshi and Golyanik, Vladislav and Theobalt, Christian and Xu, Feng},
-  title = {Physical Inertial Poser (PIP): Physics-aware Real-time Human Motion Tracking from Sparse Inertial Sensors},
-  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
-  month = {June},
-  year = {2022}
-}
-```
-
+- Only the initialization FCN parameters are trained (about 1.3M parameters)
+- Uses Adam optimizer with learning rate scheduling
+- Batch size of 6 with noise augmentation factor of 3
+- Synthetic training data with structured motion patterns
+- Statistical evaluation with multiple noise realizations per test point
